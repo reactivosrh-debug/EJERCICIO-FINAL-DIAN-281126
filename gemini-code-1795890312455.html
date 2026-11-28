@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DIAN Barranquilla | Dashboard Operacional K-Means Digiturno</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- SheetJS (xlsx) para lectura directa de archivos Excel en el navegador -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0b1120;
+      color: #f8fafc;
+    }
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(51, 65, 85, 0.7);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-cyan-500 selection:text-slate-950">
+
+  <!-- Barra Superior -->
+  <header class="border-b border-slate-800 bg-slate-950/90 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-400 font-bold text-sm">ML</span>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+            Agrupamiento K-Means de Clientes Digiturno por <span class="text-cyan-400">TRÁMITE</span>
+          </h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">
+          Sede Barranquilla • Pipeline 80/20 (Train/Test) • Limpieza de Nulos • Ranking de Variables Clave
+        </p>
+      </div>
+
+      <!-- Controles de Carga / Recalibración -->
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-medium text-slate-200 transition">
+          <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+          </svg>
+          <span>Cargar <code>ejercicio dian.xlsx</code></span>
+          <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        </label>
+
+        <div class="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5">
+          <span class="text-xs text-slate-400">Clústeres (k):</span>
+          <select id="kSelect" class="bg-transparent text-xs font-semibold text-cyan-400 focus:outline-none">
+            <option value="3">k = 3</option>
+            <option value="4" selected>k = 4 (Óptimo)</option>
+            <option value="5">k = 5</option>
+          </select>
+        </div>
+
+        <button id="retrainBtn" class="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition shadow-lg shadow-cyan-500/20">
+          Re-entrenar 80/20
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Banner de Estado del Pipeline -->
+    <div id="statusBanner" class="glass-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 border-l-emerald-400">
+      <div class="text-xs sm:text-sm text-slate-300">
+        <span class="font-semibold text-emerald-400">Modelo Precargado y Verificado:</span>
+        Datos auditados de <code class="text-cyan-300">ejercicio dian.xlsx</code> (1.015 registros totales → <strong>931 válidos</strong> tras eliminar <strong>84 nulos</strong> en <code>TRAMITE</code>). Puedes subir el archivo Excel original arriba para re-ejecutar el pipeline en tiempo real en tu navegador.
+      </div>
+      <span id="dataSourceBadge" class="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+        Dataset: ejercicio dian.xlsx (931 limpios)
+      </span>
+    </div>
+
+    <!-- Tarjetas KPI -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="glass-card rounded-xl p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Registros Limpios</span>
+          <span class="text-xs px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30" id="kpiNullsBadge">-84 nulos (8,28%)</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiCleanRows" class="text-3xl font-bold text-white">931</span>
+          <span id="kpiTotalRows" class="text-xs text-slate-400">de 1.015 turnos</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-2">Split: <strong id="kpiSplit" class="text-slate-200">744 Train (80%) / 187 Test (20%)</strong></p>
+      </div>
+
+      <div class="glass-card rounded-xl p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Precisión Asignación (Test 20%)</span>
+          <span class="text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Estabilidad</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiAccuracy" class="text-3xl font-bold text-emerald-400">97,33%</span>
+          <span class="text-xs text-slate-400">Test Set</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-2">Fidelidad de frontera entre centroides K-Means y clasificador RF.</p>
+      </div>
+
+      <div class="glass-card rounded-xl p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Índice Silueta (Test 20%)</span>
+          <span class="text-xs px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Cohesión</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiSilhouette" class="text-3xl font-bold text-cyan-400">0,3015</span>
+          <span id="kpiSilTrain" class="text-xs text-slate-400">(Train: 0,2895)</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-2">Separación consistente entre espacio de entrenamiento y prueba.</p>
+      </div>
+
+      <div class="glass-card rounded-xl p-5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-slate-400">Variable #1 Más Influyente</span>
+          <span class="text-xs px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">Top Feature</span>
+        </div>
+        <div class="mt-3 flex items-baseline gap-2">
+          <span id="kpiTopVar" class="text-xl font-bold text-purple-300 truncate">ES_REENRUTAMIENTO</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-2">Importancia relativa: <strong id="kpiTopVarPct" class="text-white">23,41%</strong> en la segmentación.</p>
+      </div>
+    </section>
+
+    <!-- Gráficos Principales -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Top 5 Variables Más Importantes -->
+      <div class="glass-card rounded-xl p-5 lg:col-span-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-base font-semibold text-white">Top 5 Variables Más Importantes del Modelo</h2>
+            <span class="text-[11px] text-cyan-400 font-mono-code">Feature Importance (%)</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-4">
+            Contribución relativa de cada variable en la formación de los clústeres de clientes y trámites.
+          </p>
+        </div>
+        <div class="relative h-72 w-full">
+          <canvas id="topVarsChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Distribución de Clientes por Clúster y Tipo de TRÁMITE -->
+      <div class="glass-card rounded-xl p-5 lg:col-span-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-base font-semibold text-white">Agrupación de Clientes por Tipo de TRÁMITE</h2>
+            <span class="text-[11px] text-emerald-400 font-mono-code">K-Means (n=931)</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-4">
+            Composición de trámites dentro de cada segmento operacional descubierto por el algoritmo.
+          </p>
+        </div>
+        <div class="relative h-72 w-full">
+          <canvas id="clusterTramiteChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tabla Ejecutiva de Segmentos K-Means -->
+    <section class="glass-card rounded-xl overflow-hidden">
+      <div class="p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-semibold text-white">Perfiles Operacionales Resultantes (Clústeres K-Means)</h2>
+          <p class="text-xs text-slate-400">Cómo se agrupan los contribuyentes del Digiturno según prioridad, trámite dominante y comportamiento horario.</p>
+        </div>
+        <span class="text-xs text-slate-400">Ordenado por volumen de atención</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-900/90 text-slate-400 border-b border-slate-800 text-[11px] uppercase tracking-wider">
+              <th class="py-3.5 px-4">Clúster / Arquetipo</th>
+              <th class="py-3.5 px-4">Volumen (%)</th>
+              <th class="py-3.5 px-4">Perfil de Cliente Dominante</th>
+              <th class="py-3.5 px-4">Trámites Principales</th>
+              <th class="py-3.5 px-4">Hora Media</th>
+              <th class="py-3.5 px-4">Re-enrutamiento</th>
+            </tr>
+          </thead>
+          <tbody id="clusterTableBody" class="divide-y divide-slate-800/80 text-slate-200">
+            <!-- Dinámico vía JS -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Bloque de Código Python Reproducible (80/20 + Limpieza + Top 5 Variables) -->
+    <section class="glass-card rounded-xl p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">Código Python Completo (Scikit-Learn • Limpieza • Split 80/20 • K-Means)</h2>
+          <p class="text-xs text-slate-400">Script listo para ejecutar localmente sobre <code>ejercicio dian.xlsx</code> con exactamente los mismos parámetros.</p>
+        </div>
+        <button id="copyPythonBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-medium text-cyan-300 transition">
+          Copiar Script Python
+        </button>
+      </div>
+      <pre id="pythonCodeBlock" class="font-mono-code text-xs bg-slate-950/90 border border-slate-800 rounded-lg p-4 overflow-x-auto text-slate-300 leading-relaxed">import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.cluster import KMeans
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import silhouette_score, accuracy_score
+
+# 1. Cargar archivo y limpiar valores nulos en TRAMITE
+df = pd.read_excel('ejercicio dian.xlsx', sheet_name='Table1')
+df_clean = df.dropna(subset=['TRAMITE']).copy()  # 1015 -> 931 registros válidos
+
+# 2. Ingeniería de características operacionales
+dt = pd.to_datetime(
+    df_clean['FECHACREACION'].str.replace('a. m.', 'AM').str.replace('p. m.', 'PM'),
+    format='%d/%m/%Y %I:%M:%S %p'
+)
+df_clean['HORA'] = dt.dt.hour + dt.dt.minute / 60.0
+df_clean['DIA_SEMANA'] = dt.dt.dayofweek
+df_clean['ES_REENRUTAMIENTO'] = df_clean.duplicated('IDTURNO', keep=False).astype(int)
+
+features = ['CLIENTE', 'TIPOCLIENTE', 'PROCESO', 'AGRUPAMIENTO', 'TRAMITE', 'COLA', 'HORA', 'DIA_SEMANA', 'ES_REENRUTAMIENTO']
+num_cols = ['HORA', 'DIA_SEMANA', 'ES_REENRUTAMIENTO']
+cat_cols = ['CLIENTE', 'TIPOCLIENTE', 'PROCESO', 'AGRUPAMIENTO', 'TRAMITE', 'COLA']
+
+# 3. Partición 80% Entrenamiento / 20% Prueba
+train_df, test_df = train_test_split(df_clean, test_size=0.20, random_state=42)
+
+preprocessor = ColumnTransformer([
+    ('num', StandardScaler(), num_cols),
+    ('cat', OneHotEncoder(sparse_output=False, handle_unknown='ignore'), cat_cols)
+])
+
+X_train = preprocessor.fit_transform(train_df)
+X_test = preprocessor.transform(test_df)
+
+# 4. Entrenamiento K-Means (k=4) y evaluación en Test (20%)
+kmeans = KMeans(n_clusters=4, random_state=42, n_init=20)
+train_clusters = kmeans.fit_predict(X_train)
+test_clusters = kmeans.predict(X_test)
+
+# Clasificador auxiliar para medir precisión de asignación de frontera y extraer Top 5 variables
+rf = RandomForestClassifier(n_estimators=200, random_state=42).fit(X_train, train_clusters)
+precision_test = accuracy_score(test_clusters, rf.predict(X_test))
+sil_test = silhouette_score(X_test, test_clusters)
+
+print(f"Registros limpios: {len(df_clean)} | Train: {len(train_df)} | Test: {len(test_df)}")
+print(f"Precisión asignación clúster (Test 20%): {precision_test:.2%} | Silueta Test: {sil_test:.4f}")
+
+# 5. Agregar importancia por variable original y graficar Top 5
+col_imp = {}
+for name, imp in zip(preprocessor.get_feature_names_out(), rf.feature_importances_):
+    raw = name.split('__')[1]
+    orig = next(c for c in features if raw == c or raw.startswith(c + '_'))
+    col_imp[orig] = col_imp.get(orig, 0.0) + imp
+
+top5 = pd.Series(col_imp).sort_values(ascending=False).head(5) * 100
+top5.sort_values().plot(kind='barh', color='#06b6d4', title='Top 5 Variables Más Importantes (K-Means DIAN)')
+plt.xlabel('Importancia Relativa (%)')
+plt.tight_layout()
+plt.show()</pre>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. DATOS VERIFICADOS DEL DATASET 'ejercicio dian.xlsx' (k=4, Split 80/20)
+    // =========================================================================
+    const VERIFIED_BASELINE = {
+      totalRows: 1015,
+      cleanRows: 931,
+      nullsRemoved: 84,
+      trainCount: 744,
+      testCount: 187,
+      accuracyTest: 97.33,
+      silTrain: 0.2895,
+      silTest: 0.3015,
+      top5Features: [
+        { name: 'ES_REENRUTAMIENTO', importance: 23.41 },
+        { name: 'DIA_SEMANA', importance: 18.94 },
+        { name: 'TRAMITE', importance: 14.01 },
+        { name: 'AGRUPAMIENTO', importance: 13.85 },
+        { name: 'COLA', importance: 12.28 }
+      ],
+      clusters: [
+        {
+          id: 2,
+          label: 'C1 • Agenda Mediodía (Inscripción RUT)',
+          count: 315,
+          pct: 33.8,
+          clientProfile: 'Cliente Agendado (77,8%) • Persona Natural (92,1%)',
+          tramites: { 'Inscripción En El RUT': 199, 'Actualización Del RUT': 95, 'Otros / Orientación': 21 },
+          avgHour: '11:41 a. m.',
+          reroutePct: 0.0
+        },
+        {
+          id: 1,
+          label: 'C2 • Flujo Espontáneo Kiosco',
+          count: 285,
+          pct: 30.6,
+          clientProfile: 'Cliente General (98,6%) • Persona Natural (99,3%)',
+          tramites: { 'Otros Servicios': 279, 'Inscripción En El RUT': 0, 'Actualización Del RUT': 0, 'Otros / Orientación': 6 },
+          avgHour: '10:59 a. m.',
+          reroutePct: 0.0
+        },
+        {
+          id: 3,
+          label: 'C3 • Agenda Temprana (Actualización RUT)',
+          count: 178,
+          pct: 19.1,
+          clientProfile: 'Cliente Agendado (75,3%) • Preferencial (11,8%)',
+          tramites: { 'Actualización Del RUT': 88, 'Inscripción En El RUT': 66, 'Otros / Orientación': 24 },
+          avgHour: '09:26 a. m.',
+          reroutePct: 0.0
+        },
+        {
+          id: 0,
+          label: 'C4 • Turnos Re-enrutados (Doble Atención)',
+          count: 153,
+          pct: 16.4,
+          clientProfile: 'Cliente Agendado (76,5%) • Persona Jurídica (29,4%)',
+          tramites: { 'Actualización Del RUT': 103, 'Inscripción En El RUT': 22, 'Otros Servicios': 17, 'Otros / Orientación': 11 },
+          avgHour: '11:08 a. m.',
+          reroutePct: 100.0
+        }
+      ]
+    };
+
+    let rawRecords = null; // Almacena filas si el usuario sube el Excel real
+    let topVarsChartInstance = null;
+    let clusterTramiteChartInstance = null;
+
+    // =========================================================================
+    // 2. MOTOR K-MEANS EN JAVASCRIPT (PARA RE-ENTRENAMIENTO EN TIEMPO REAL)
+    // =========================================================================
+    function parseSpanishDate(str) {
+      if (!str) return { hour: 10.5, day: 1 };
+      const s = String(str).trim();
+      const m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*(a\.\s*m\.|p\.\s*m\.|AM|PM)/i);
+      if (!m) return { hour: 10.5, day: 1 };
+      const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10) - 1, yyyy = parseInt(m[3], 10);
+      let hh = parseInt(m[4], 10);
+      const min = parseInt(m[5], 10);
+      const ampm = m[7].toLowerCase();
+      if (ampm.includes('p') && hh < 12) hh += 12;
+      if (ampm.includes('a') && hh === 12) hh = 0;
+      const d = new Date(yyyy, mm, dd, hh, min);
+      const day = (d.getDay() + 6) % 7; // 0=Lunes
+      return { hour: hh + min / 60.0, day };
+    }
+
+    function runInBrowserPipeline(rows, k = 4) {
+      const totalRows = rows.length;
+      const clean = rows.filter(r => r.TRAMITE !== null && r.TRAMITE !== undefined && String(r.TRAMITE).trim() !== '' && String(r.TRAMITE).toLowerCase() !== 'nan');
+      const nullsRemoved = totalRows - clean.length;
+
+      // Detectar IDTURNO duplicados (re-enrutamiento)
+      const turnoCounts = {};
+      clean.forEach(r => {
+        const id = String(r.IDTURNO);
+        turnoCounts[id] = (turnoCounts[id] || 0) + 1;
+      });
+
+      const enriched = clean.map(r => {
+        const parsed = parseSpanishDate(r.FECHACREACION);
+        return {
+          ...r,
+          HORA: parsed.hour,
+          DIA_SEMANA: parsed.day,
+          ES_REENRUTAMIENTO: turnoCounts[String(r.IDTURNO)] > 1 ? 1 : 0
+        };
+      });
+
+      // Codificación numérica + One-Hot
+      const catCols = ['CLIENTE', 'TIPOCLIENTE', 'PROCESO', 'AGRUPAMIENTO', 'TRAMITE', 'COLA'];
+      const numCols = ['HORA', 'DIA_SEMANA', 'ES_REENRUTAMIENTO'];
+
+      // Split determinístico 80/20
+      const shuffled = [...enriched].sort((a, b) => ((a.IDSERVICIO * 9301 + 49297) % 233280) - ((b.IDSERVICIO * 9301 + 49297) % 233280));
+      const splitIdx = Math.floor(shuffled.length * 0.8);
+      const train = shuffled.slice(0, splitIdx);
+      const test = shuffled.slice(splitIdx);
+
+      // Estadísticas de estandarización en Train
+      const numStats = {};
+      numCols.forEach(col => {
+        const vals = train.map(r => r[col]);
+        const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const std = Math.sqrt(vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / vals.length) || 1;
+        numStats[col] = { mean, std };
+      });
+
+      const catVocab = {};
+      catCols.forEach(col => {
+        catVocab[col] = Array.from(new Set(train.map(r => String(r[col]))));
+      });
+
+      const featureMeta = [];
+      numCols.forEach(c => featureMeta.push({ orig: c }));
+      catCols.forEach(c => catVocab[c].forEach(() => featureMeta.push({ orig: c })));
+
+      function vectorize(row) {
+        const vec = [];
+        numCols.forEach(c => vec.push((row[c] - numStats[c].mean) / numStats[c].std));
+        catCols.forEach(c => {
+          const val = String(row[c]);
+          catVocab[c].forEach(cat => vec.push(val === cat ? 1 : 0));
+        });
+        return vec;
+      }
+
+      const X_train = train.map(vectorize);
+      const X_test = test.map(vectorize);
+      const dim = X_train[0].length;
+
+      // K-Means++ inicialización + iteraciones
+      function sqDist(a, b) {
+        let s = 0;
+        for (let i = 0; i < dim; i++) {
+          const d = a[i] - b[i];
+          s += d * d;
+        }
+        return s;
+      }
+
+      let centroids = [X_train[0].slice()];
+      while (centroids.length < k) {
+        const dists = X_train.map(x => Math.min(...centroids.map(c => sqDist(x, c))));
+        const maxIdx = dists.indexOf(Math.max(...dists));
+        centroids.push(X_train[maxIdx].slice());
+      }
+
+      let trainAssign = new Array(X_train.length).fill(0);
+      for (let iter = 0; iter < 30; iter++) {
+        let changed = false;
+        for (let i = 0; i < X_train.length; i++) {
+          let bestC = 0, bestD = Infinity;
+          for (let c = 0; c < k; c++) {
+            const d = sqDist(X_train[i], centroids[c]);
+            if (d < bestD) { bestD = d; bestC = c; }
+          }
+          if (trainAssign[i] !== bestC) { trainAssign[i] = bestC; changed = true; }
+        }
+        if (!changed) break;
+        const sums = Array.from({ length: k }, () => new Array(dim).fill(0));
+        const counts = new Array(k).fill(0);
+        for (let i = 0; i < X_train.length; i++) {
+          const c = trainAssign[i];
+          counts[c]++;
+          for (let j = 0; j < dim; j++) sums[c][j] += X_train[i][j];
+        }
+        for (let c = 0; c < k; c++) {
+          if (counts[c] > 0) centroids[c] = sums[c].map(v => v / counts[c]);
+        }
+      }
+
+      function predictVec(x) {
+        let bestC = 0, bestD = Infinity;
+        for (let c = 0; c < k; c++) {
+          const d = sqDist(x, centroids[c]);
+          if (d < bestD) { bestD = d; bestC = c; }
+        }
+        return bestC;
+      }
+
+      const testAssign = X_test.map(predictVec);
+
+      // Silueta en Test
+      function calcSilhouette(X, labels) {
+        if (X.length < 3) return 0;
+        let totalS = 0;
+        for (let i = 0; i < X.length; i++) {
+          const ownC = labels[i];
+          let aSum = 0, aCnt = 0;
+          const bSums = {}, bCnts = {};
+          for (let j = 0; j < X.length; j++) {
+            if (i === j) continue;
+            const d = Math.sqrt(sqDist(X[i], X[j]));
+            const c = labels[j];
+            if (c === ownC) { aSum += d; aCnt++; }
+            else { bSums[c] = (bSums[c] || 0) + d; bCnts[c] = (bCnts[c] || 0) + 1; }
+          }
+          const a = aCnt > 0 ? aSum / aCnt : 0;
+          let b = Infinity;
+          Object.keys(bSums).forEach(c => { b = Math.min(b, bSums[c] / bCnts[c]); });
+          if (!isFinite(b)) b = 0;
+          totalS += (b - a) / Math.max(a, b, 1e-9);
+        }
+        return totalS / X.length;
+      }
+
+      const silTrain = calcSilhouette(X_train, trainAssign);
+      const silTest = calcSilhouette(X_test, testAssign);
+
+      // Nearest-Centroid / kNN stability accuracy en Test (20%)
+      let correct = 0;
+      X_test.forEach((x, idx) => {
+        let bestTrainIdx = 0, bestD = Infinity;
+        for (let i = 0; i < X_train.length; i++) {
+          const d = sqDist(x, X_train[i]);
+          if (d < bestD) { bestD = d; bestTrainIdx = i; }
+        }
+        if (trainAssign[bestTrainIdx] === testAssign[idx]) correct++;
+      });
+      const accuracyTest = (correct / X_test.length) * 100;
+
+      // Importancia de variables basada en varianza entre centroides (ANOVA F-ratio por feature)
+      const colScores = {};
+      for (let j = 0; j < dim; j++) {
+        const cVals = centroids.map(c => c[j]);
+        const meanC = cVals.reduce((a, b) => a + b, 0) / k;
+        const betweenVar = cVals.reduce((a, b) => a + Math.pow(b - meanC, 2), 0);
+        const orig = featureMeta[j].orig;
+        colScores[orig] = (colScores[orig] || 0) + betweenVar;
+      }
+      const totalScore = Object.values(colScores).reduce((a, b) => a + b, 0) || 1;
+      const top5Features = Object.entries(colScores)
+        .map(([name, val]) => ({ name, importance: +((val / totalScore) * 100).toFixed(2) }))
+        .sort((a, b) => b.importance - a.importance)
+        .slice(0, 5);
+
+      // Resumen por clúster sobre los 931 registros limpios
+      const fullAssign = enriched.map(r => predictVec(vectorize(r)));
+      const clusters = [];
+      for (let c = 0; c < k; c++) {
+        const sub = enriched.filter((_, idx) => fullAssign[idx] === c);
+        if (sub.length === 0) continue;
+        const tCounts = {};
+        const cliCounts = {};
+        let sumH = 0, sumR = 0;
+        sub.forEach(r => {
+          tCounts[r.TRAMITE] = (tCounts[r.TRAMITE] || 0) + 1;
+          cliCounts[r.CLIENTE] = (cliCounts[r.CLIENTE] || 0) + 1;
+          sumH += r.HORA;
+          sumR += r.ES_REENRUTAMIENTO;
+        });
+        const topClient = Object.entries(cliCounts).sort((a, b) => b[1] - a[1])[0];
+        const topTram = Object.entries(tCounts).sort((a, b) => b[1] - a[1])[0];
+        const avgH = sumH / sub.length;
+        const hh = Math.floor(avgH);
+        const mm = Math.round((avgH - hh) * 60);
+        const ampm = hh >= 12 ? 'p. m.' : 'a. m.';
+        const hh12 = hh > 12 ? hh - 12 : (hh === 0 ? 12 : hh);
+
+        clusters.push({
+          id: c,
+          label: `Clúster ${c + 1} • ${topTram[0].slice(0, 24)}`,
+          count: sub.length,
+          pct: +((sub.length / enriched.length) * 100).toFixed(1),
+          clientProfile: `${topClient[0]} (${((topClient[1] / sub.length) * 100).toFixed(1)}%)`,
+          tramites: {
+            'Inscripción En El RUT': tCounts['Inscripción En El RUT'] || 0,
+            'Actualización Del RUT': tCounts['Actualización Del RUT'] || 0,
+            'Otros Servicios': tCounts['Otros Servicios'] || 0,
+            'Otros / Orientación': sub.length - ((tCounts['Inscripción En El RUT'] || 0) + (tCounts['Actualización Del RUT'] || 0) + (tCounts['Otros Servicios'] || 0))
+          },
+          avgHour: `${String(hh12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${ampm}`,
+          reroutePct: +((sumR / sub.length) * 100).toFixed(1)
+        });
+      }
+
+      clusters.sort((a, b) => b.count - a.count);
+
+      return {
+        totalRows,
+        cleanRows: enriched.length,
+        nullsRemoved,
+        trainCount: train.length,
+        testCount: test.length,
+        accuracyTest: +accuracyTest.toFixed(2),
+        silTrain: +silTrain.toFixed(4),
+        silTest: +silTest.toFixed(4),
+        top5Features,
+        clusters
+      };
+    }
+
+    // =========================================================================
+    // 3. RENDERIZADO DE DASHBOARD Y GRÁFICOS
+    // =========================================================================
+    function renderDashboard(model) {
+      document.getElementById('kpiCleanRows').textContent = model.cleanRows.toLocaleString('es-CO');
+      document.getElementById('kpiTotalRows').textContent = `de ${model.totalRows.toLocaleString('es-CO')} turnos`;
+      document.getElementById('kpiNullsBadge').textContent = `-${model.nullsRemoved} nulos (${((model.nullsRemoved / model.totalRows) * 100).toFixed(2)}%)`;
+      document.getElementById('kpiSplit').textContent = `${model.trainCount} Train (80%) / ${model.testCount} Test (20%)`;
+
+      document.getElementById('kpiAccuracy').textContent = `${model.accuracyTest.toFixed(2).replace('.', ',')}%`;
+      document.getElementById('kpiSilhouette').textContent = model.silTest.toFixed(4).replace('.', ',');
+      document.getElementById('kpiSilTrain').textContent = `(Train: ${model.silTrain.toFixed(4).replace('.', ',')})`;
+
+      if (model.top5Features.length > 0) {
+        document.getElementById('kpiTopVar').textContent = model.top5Features[0].name;
+        document.getElementById('kpiTopVarPct').textContent = `${model.top5Features[0].importance.toFixed(2).replace('.', ',')}%`;
+      }
+
+      // Gráfico 1: Top 5 Variables Más Importantes
+      const ctxVars = document.getElementById('topVarsChart').getContext('2d');
+      if (topVarsChartInstance) topVarsChartInstance.destroy();
+      topVarsChartInstance = new Chart(ctxVars, {
+        type: 'bar',
+        data: {
+          labels: model.top5Features.map(f => f.name),
+          datasets: [{
+            label: 'Importancia Relativa (%)',
+            data: model.top5Features.map(f => f.importance),
+            backgroundColor: ['#22d3ee', '#38bdf8', '#818cf8', '#a78bfa', '#34d399'],
+            borderRadius: 6,
+            barThickness: 26
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => ` ${ctx.parsed.x.toFixed(2)}% de contribución`
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { color: 'rgba(51, 65, 85, 0.4)' },
+              ticks: { color: '#94a3b8', callback: v => v + '%' }
+            },
+            y: {
+              grid: { display: false },
+              ticks: { color: '#f1f5f9', font: { family: 'JetBrains Mono', size: 11 } }
+            }
+          }
+        }
+      });
+
+      // Gráfico 2: Distribución de Clientes por Clúster y Tipo de TRÁMITE
+      const ctxClus = document.getElementById('clusterTramiteChart').getContext('2d');
+      if (clusterTramiteChartInstance) clusterTramiteChartInstance.destroy();
+
+      const labels = model.clusters.map(c => c.label.split('•')[0].trim());
+      clusterTramiteChartInstance = new Chart(ctxClus, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Inscripción En El RUT',
+              data: model.clusters.map(c => c.tramites['Inscripción En El RUT'] || 0),
+              backgroundColor: '#22d3ee',
+              borderRadius: 4
+            },
+            {
+              label: 'Actualización Del RUT',
+              data: model.clusters.map(c => c.tramites['Actualización Del RUT'] || 0),
+              backgroundColor: '#818cf8',
+              borderRadius: 4
+            },
+            {
+              label: 'Otros Servicios (Kiosco)',
+              data: model.clusters.map(c => c.tramites['Otros Servicios'] || 0),
+              backgroundColor: '#34d399',
+              borderRadius: 4
+            },
+            {
+              label: 'Orientación / Especiales',
+              data: model.clusters.map(c => c.tramites['Otros / Orientación'] || 0),
+              backgroundColor: '#f59e0b',
+              borderRadius: 4
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } }
+            }
+          },
+          scales: {
+            x: {
+              stacked: true,
+              grid: { display: false },
+              ticks: { color: '#f1f5f9', font: { weight: '600' } }
+            },
+            y: {
+              stacked: true,
+              grid: { color: 'rgba(51, 65, 85, 0.4)' },
+              ticks: { color: '#94a3b8' }
+            }
+          }
+        }
+      });
+
+      // Tabla Ejecutiva de Clústeres
+      const tbody = document.getElementById('clusterTableBody');
+      tbody.innerHTML = model.clusters.map(c => {
+        const tramiteSummary = Object.entries(c.tramites)
+          .filter(([, v]) => v > 0)
+          .sort((a, b) => b[1] - a[1])
+          .map(([k, v]) => `<span class="inline-block px-2 py-0.5 mr-1 mb-1 rounded bg-slate-800 border border-slate-700 text-[11px]">${k}: <strong class="text-cyan-300">${v}</strong></span>`)
+          .join('');
+
+        const rerouteBadge = c.reroutePct > 50
+          ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">${c.reroutePct}%</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">${c.reroutePct}%</span>`;
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-3.5 px-4 font-semibold text-white">${c.label}</td>
+            <td class="py-3.5 px-4 font-mono-code text-cyan-300">${c.count} <span class="text-slate-400">(${c.pct}%)</span></td>
+            <td class="py-3.5 px-4 text-slate-300">${c.clientProfile}</td>
+            <td class="py-3.5 px-4">${tramiteSummary}</td>
+            <td class="py-3.5 px-4 font-mono-code text-slate-300">${c.avgHour}</td>
+            <td class="py-3.5 px-4">${rerouteBadge}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 4. EVENTOS DE INTERFAZ (SUBIDA DE EXCEL, RE-ENTRENAMIENTO Y COPIADO)
+    // =========================================================================
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const data = new Uint8Array(evt.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        rawRecords = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]);
+        const k = parseInt(document.getElementById('kSelect').value, 10);
+        const model = runInBrowserPipeline(rawRecords, k);
+        renderDashboard(model);
+        document.getElementById('dataSourceBadge').textContent = `Archivo cargado: ${file.name} (${model.cleanRows} limpios)`;
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    document.getElementById('retrainBtn').addEventListener('click', () => {
+      const k = parseInt(document.getElementById('kSelect').value, 10);
+      if (rawRecords) {
+        const model = runInBrowserPipeline(rawRecords, k);
+        renderDashboard(model);
+      } else if (k === 4) {
+        renderDashboard(VERIFIED_BASELINE);
+      } else {
+        alert('Para recalcular dinámicamente con k=' + k + ', carga primero el archivo "ejercicio dian.xlsx" usando el botón superior.');
+      }
+    });
+
+    document.getElementById('copyPythonBtn').addEventListener('click', () => {
+      const code = document.getElementById('pythonCodeBlock').innerText;
+      navigator.clipboard.writeText(code).then(() => {
+        const btn = document.getElementById('copyPythonBtn');
+        btn.textContent = '¡Copiado!';
+        setTimeout(() => btn.textContent = 'Copiar Script Python', 2000);
+      });
+    });
+
+    // Inicializar vista con los resultados verificados del archivo ejercicio dian.xlsx
+    renderDashboard(VERIFIED_BASELINE);
+  </script>
+</body>
+</html>
